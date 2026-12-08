@@ -18,7 +18,15 @@ pipeline {
                 echo "Utilisateur Jenkins = ${env.BUILD_USER_ID ?: 'inconnu'}"
                 echo "Branche = ${env.BRANCH_NAME}"
                 echo "Commit = ${env.GIT_COMMIT?.take(8)}"
-                echo 'Build terminé.'
+            }
+        }
+
+        stage('Lint') {
+            steps {
+                echo 'Vérification du style avec flake8...'
+                sh 'python3 -m venv .venv'
+                sh '.venv/bin/pip install flake8'
+                sh '.venv/bin/flake8 app.py test_app.py --max-line-length=100'
             }
         }
 
@@ -26,7 +34,6 @@ pipeline {
             steps {
                 sh 'python3 -m venv .venv'
                 sh '.venv/bin/pip install -r requirements.txt --cache-dir $PIP_CACHE_DIR'
-                echo 'Exécution des tests avec pytest...'
                 sh '.venv/bin/pytest test_app.py -v --junitxml=report.xml --cov=app --cov-report=term'
             }
             post {
@@ -37,8 +44,38 @@ pipeline {
             }
         }
 
+        stage('Test Matrix') {
+            parallel {
+                stage('Python 3.10') {
+                    agent { docker { image 'python:3.10'; reuseNode true } }
+                    steps {
+                        sh 'python -m venv .v310 && .v310/bin/pip install -r requirements.txt && .v310/bin/pytest test_app.py -q'
+                    }
+                }
+                stage('Python 3.11') {
+                    agent { docker { image 'python:3.11'; reuseNode true } }
+                    steps {
+                        sh 'python -m venv .v311 && .v311/bin/pip install -r requirements.txt && .v311/bin/pytest test_app.py -q'
+                    }
+                }
+                stage('Python 3.12') {
+                    agent { docker { image 'python:3.12'; reuseNode true } }
+                    steps {
+                        sh 'python -m venv .v312 && .v312/bin/pip install -r requirements.txt && .v312/bin/pytest test_app.py -q'
+                    }
+                }
+            }
+        }
+
         stage('Deploy') {
+            when {
+                anyOf {
+                    branch 'main'
+                    changeRequest()
+                }
+            }
             steps {
+                input message: 'Déployer en production ?', ok: 'Déployer'
                 echo "Déploiement depuis la branche ${env.BRANCH_NAME}..."
                 echo 'Déploiement simulé terminé.'
             }
